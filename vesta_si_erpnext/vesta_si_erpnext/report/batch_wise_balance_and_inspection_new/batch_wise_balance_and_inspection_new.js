@@ -45,10 +45,12 @@ let filters = [
 		"options": "Warehouse",
 		"get_query": function() {
 			let company = frappe.query_report.get_filter_value('company');
+			let query_filters = {};
+			if (company) {
+				query_filters["company"] = company;
+			}
 			return {
-				filters: {
-					"company": company
-				}
+				filters: query_filters
 			};
 		}
 	},
@@ -59,10 +61,12 @@ let filters = [
 		"options": "Batch",
 		"get_query": function() {
 			let item_code = frappe.query_report.get_filter_value('item_code');
+			let query_filters = {};
+			if (item_code) {
+				query_filters["item"] = item_code;
+			}
 			return {
-				filters: {
-					"item": item_code
-				}
+				filters: query_filters
 			};
 		}
 	},
@@ -88,7 +92,8 @@ let filters = [
 frappe.xcall(
 	'vesta_si_erpnext.vesta_si_erpnext.report.batch_wise_balance_and_inspection_new.batch_wise_balance_and_inspection_new.get_params'
 	).then((data) => {
-		for (d in data) {
+		// FIX: use let so "d" is not leaked as a global variable
+		for (let d in data) {
 			filters.push({
 				"fieldname":data[d]['col_name'],
 				"label": __(data[d]['inspection_parameter']),

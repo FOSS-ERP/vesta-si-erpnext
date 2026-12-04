@@ -5,14 +5,18 @@ import json
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate
-from pypika.terms import JSON
 
 
 def execute(filters=None):
 	param_columns = get_params()
 
-	if not filters: filters = {}
-	if filters.from_date > filters.to_date:
+	filters = frappe._dict(filters or {})
+
+	if not filters.get("from_date"):
+		frappe.throw(_("'From Date' is required"))
+	if not filters.get("to_date"):
+		frappe.throw(_("'To Date' is required"))
+	if getdate(filters.from_date) > getdate(filters.to_date):
 		frappe.throw(_("From Date must be before To Date"))
 
 	float_precision = cint(frappe.db.get_default("float_precision")) or 3
@@ -22,7 +26,8 @@ def execute(filters=None):
 	iwb_map = get_item_warehouse_batch_map(filters, float_precision, param_columns)
 	data = []
 	for item in sorted(iwb_map):
-		if not filters.get("item") or filters.get("item") == item:
+		# FIX: the filter fieldname is "item_code" (was "item", which never matched)
+		if not filters.get("item_code") or filters.get("item_code") == item:
 			for wh in sorted(iwb_map[item]):
 				for batch in sorted(iwb_map[item][wh]):
 					batch_dict = iwb_map[item][wh][batch]
@@ -35,7 +40,7 @@ def execute(filters=None):
 
 					row.extend([batch_dict.desc, batch_dict.supplier_bag_no])
 					data.append(row)
-	
+
 	return columns, data
 
 
@@ -56,58 +61,79 @@ def get_columns(filters, params):
 	return columns
 
 
-def get_conditions(filters, params):
+def get_sle_conditions(filters):
+	"""Filters applied INSIDE the Stock Ledger Entry subquery (before grouping),
+	so that Balance Qty only sums entries that match the filters."""
 	conditions = ""
+
 	if not filters.get("from_date"):
 		frappe.throw(_("'From Date' is required"))
-
-	if filters.get("to_date"):
-		conditions += " and posting_date <= '%s'" % filters["to_date"]
-	else:
+	if not filters.get("to_date"):
 		frappe.throw(_("'To Date' is required"))
+
+	conditions += " and s.posting_date >= {0} and s.posting_date <= {1}".format(
+		frappe.db.escape(filters.get("from_date")),
+		frappe.db.escape(filters.get("to_date")))
 
 	for field in ["item_code", "warehouse", "batch_no", "company"]:
 		if filters.get(field):
 			conditions += " and s.{0} = {1}".format(field, frappe.db.escape(filters.get(field)))
 
+	return conditions
+
+
+def get_conditions(filters, params):
+	"""Filters applied on the OUTER query (Stock Entry Detail / Quality Inspection data)."""
+	conditions = ""
+
+	# FIX: Quality Inspection filter was defined in JS but never applied
+	if filters.get("quality_inspection"):
+		conditions += " and se.quality_inspection = {0}".format(
+			frappe.db.escape(filters.get("quality_inspection")))
+
 	for param in params:
 		if filters.get(param['col_name']):
 			parameter = '%' + filters.get(param['col_name']) + '%'
-			conditions += " and reading." + param['col_name'] + " like {0}".format(frappe.db.escape(parameter, percent = False))
+			conditions += " and reading." + param['col_name'] + " like {0}".format(
+				frappe.db.escape(parameter, percent=False))
 
 	if filters.get("supplier_bag_no"):
 		supplier_bag_no = '%' + filters.get('supplier_bag_no') + '%'
-		conditions += " and se.supplier_bag_no like {0}".format(frappe.db.escape(supplier_bag_no), percent = False)
+		# FIX: percent=False belongs to escape(), not to format()
+		conditions += " and se.supplier_bag_no like {0}".format(
+			frappe.db.escape(supplier_bag_no, percent=False))
 
 	return conditions
 
 
 # get all details
 def get_stock_ledger_entries(filters, params):
+	sle_conditions = get_sle_conditions(filters)
 	conditions = get_conditions(filters, params)
+
 	param_conditions = ""
 	for param in params:
 		param_conditions += ",MAX(case when specification = {0} then reading_1 end) as {1}" \
-			.format(frappe.db.escape(param['inspection_parameter'], percent = False), param['col_name'])
+			.format(frappe.db.escape(param['inspection_parameter'], percent=False), param['col_name'])
 
 	col_conditions = ""
 	for col in params:
 		col_conditions += ", reading." + col['col_name'] + " as " + col['col_name']
-	conditions += f" and s.posting_date >= '{filters.get('from_date')}'"
-	conditions += f" and s.posting_date <= '{filters.get('to_date')}'"
+
 	data = frappe.db.sql(f"""
 	 	SELECT
-	 		s.item_code, s.batch_no, s.warehouse, s.posting_date, sum(s.actual_qty) as actual_qty,
+	 		s.item_code, s.batch_no, s.warehouse, sum(s.actual_qty) as actual_qty,
 	 		se.quality_inspection as qi_name, se.supplier_bag_no as supplier_bag_no {col_conditions}
 	 	FROM
 	 		(
 			SELECT
-				s.item_code, s.batch_no, s.warehouse, s.posting_date, sum(s.actual_qty) as actual_qty,
+				s.item_code, s.batch_no, s.warehouse, sum(s.actual_qty) as actual_qty,
 				s.voucher_no, s.is_cancelled, s.docstatus, s.company
 			FROM
 				`tabStock Ledger Entry` s
 			Where
-				s.is_cancelled = 0
+				s.is_cancelled = 0 and s.docstatus < 2 and ifnull(s.batch_no, '') != ''
+				{sle_conditions}
 			GROUP BY
 				s.batch_no, s.item_code, s.warehouse
 				) as s
@@ -122,18 +148,14 @@ def get_stock_ledger_entries(filters, params):
 	 		s.is_cancelled = 0 and s.docstatus < 2 and ifnull(s.batch_no, '') != ''
 	 		{conditions}
 	 	GROUP BY
-	 		batch_no, s.item_code, warehouse
+	 		s.batch_no, s.item_code, s.warehouse
 	 	ORDER BY
-	 		s.item_code, warehouse""", as_dict=1, debug=1)
+	 		s.item_code, s.warehouse""", as_dict=1, debug=1)
 	return data
 
 def get_item_warehouse_batch_map(filters, float_precision, params):
 	sle = get_stock_ledger_entries(filters, params)
 	iwb_map = {}
-
-	from_date = getdate(filters["from_date"])
-	to_date = getdate(filters["to_date"])
-
 
 	for d in sle:
 		param_values = {}
