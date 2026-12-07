@@ -103,6 +103,10 @@ def get_conditions(filters, params):
 		conditions += " and se.supplier_bag_no like {0}".format(
 			frappe.db.escape(supplier_bag_no, percent=False))
 
+	# Quality Inspection filter
+	if filters.get("quality_inspection"):
+		conditions += " and se.quality_inspection = {0}".format(frappe.db.escape(filters.get("quality_inspection")))
+
 	return conditions
 
 
