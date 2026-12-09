@@ -1,7 +1,22 @@
 import frappe
 from frappe import _
 
+def validate_secondary_row_inspection(self):
+    if not self.inspection_required:
+        return
+
+    for row in self.items:
+        if row.get("secondary_item_type") and not row.quality_inspection:
+            msg = _("Row #{0}: Quality Inspection is required for Item {1}").format(
+                row.idx, frappe.bold(row.item_code)
+            )
+            if self.docstatus == 1:
+                frappe.throw(msg, title=_("Inspection Required"))
+            else:
+                frappe.msgprint(msg, title=_("Inspection Required"), indicator="blue")
+
 def validate_manufactured_row_material(self, method):
+    validate_secondary_row_inspection(self)
     error_data = []
     missing_data = []
     if self.stock_entry_type in ["Manufacture",'Repack']:
