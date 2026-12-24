@@ -11,6 +11,8 @@ app_color = "grey"
 app_email = "developers@frappe.io"
 app_license = "MIT"
 
+required_apps = ["erpnext"]
+
 # Includes in <head>
 # ------------------
 
@@ -41,7 +43,8 @@ doctype_js = {
 	"Item" : "public/js/item.js",
 	"Purchase Invoice" : "public/js/purchase_invoice.js",
 	"Purchase Order" : "public/js/purchase_order.js",
-	"Purchase Receipt" : "public/js/purchase_receipt.js"
+	"Purchase Receipt" : "public/js/purchase_receipt.js",
+    "Journal Entry": "public/js/journal_entry.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}

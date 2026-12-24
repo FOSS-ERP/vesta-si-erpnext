@@ -85,7 +85,7 @@ frappe.ui.form.on("Stock Entry Detail", {
 								row.t_warehouse) {
 							frappe.model.set_value(cdt, cdn, {
 								"item_code": data.item_code,
-								"is_scrap_item": 1,
+								"secondary_item_type": "Scrap",
 								"is_finished_item": 0,
 								"bom_no": ""
 							});
@@ -107,3 +107,23 @@ frappe.ui.form.on("Stock Entry Detail", {
 		}
 	},
 });
+
+(() => {
+    const proto = erpnext.TransactionController.prototype;
+    if (proto._hide_qi_sample_size) return;
+    proto._hide_qi_sample_size = true;
+
+    const original = proto.make_quality_inspection;
+    proto.make_quality_inspection = function () {
+        if (this.frm.doctype === "Stock Entry") {
+            $(document).one("shown.bs.modal", () => {
+                const grid = cur_dialog?.fields_dict?.items?.grid;
+                if (!grid) return;
+                grid.update_docfield_property("sample_size", "reqd", 0);
+                grid.update_docfield_property("sample_size", "hidden", 1);
+                grid.reset_grid();
+            });
+        }
+        return original.apply(this, arguments);
+    };
+})();
